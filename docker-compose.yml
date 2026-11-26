@@ -1,0 +1,186 @@
+name: commercehub
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: infrastructure/docker/backend.Dockerfile
+  restart: on-failure
+  healthcheck:
+    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/readyz]
+    interval: 5s
+    timeout: 3s
+    retries: 15
+
+x-domain-env: &domain-env
+  JWT_SECRET: ${JWT_SECRET:?Run make init first}
+  SECURE_COOKIES: ${SECURE_COOKIES:-false}
+  AMQP_URL: amqp://commerce:${RABBITMQ_PASSWORD:?Run make init first}@rabbitmq:5672/
+
+x-domain-deps: &domain-deps
+  migrate: {condition: service_completed_successfully}
+  rabbitmq: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: commerce
+      POSTGRES_DB: commerce
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run make init first}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?Run make init first}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Run make init first}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Run make init first}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?Run make init first}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?Run make init first}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?Run make init first}
+
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/docker/postgres-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U commerce -d commerce]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.2-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: commerce
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run make init first}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    restart: 'no'
+    healthcheck: {disable: true}
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      SERVICE: migrate
+      DATABASE_URL: postgres://commerce:${POSTGRES_PASSWORD}@postgres:5432/commerce
+
+  seed:
+    <<: *backend
+    profiles: [demo]
+    restart: 'no'
+    healthcheck: {disable: true}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    environment:
+      SERVICE: seed
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DATABASE_URL: postgres://commerce:${POSTGRES_PASSWORD}@postgres:5432/commerce
+
+  identity:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: identity
+      DATABASE_URL: postgres://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/commerce
+
+  catalog:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: catalog
+      DATABASE_URL: postgres://catalog:${CATALOG_DB_PASSWORD}@postgres:5432/commerce
+
+  inventory:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: inventory
+      DATABASE_URL: postgres://inventory:${INVENTORY_DB_PASSWORD}@postgres:5432/commerce
+
+  orders:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: orders
+      DATABASE_URL: postgres://orders:${ORDERS_DB_PASSWORD}@postgres:5432/commerce
+
+  payments:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: payments
+      DATABASE_URL: postgres://payments:${PAYMENTS_DB_PASSWORD}@postgres:5432/commerce
+
+  notifications:
+    <<: *backend
+    depends_on: *domain-deps
+    environment:
+      <<: *domain-env
+      SERVICE: notifications
+      DATABASE_URL: postgres://notifications:${NOTIFICATIONS_DB_PASSWORD}@postgres:5432/commerce
+
+  gateway:
+    <<: *backend
+    depends_on:
+      identity: {condition: service_healthy}
+      catalog: {condition: service_healthy}
+      inventory: {condition: service_healthy}
+      orders: {condition: service_healthy}
+      payments: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports: ['127.0.0.1:8080:8080']
+
+  storefront:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/frontend.Dockerfile
+      args:
+        APP: storefront
+    depends_on:
+      gateway: {condition: service_healthy}
+    ports: ['127.0.0.1:3000:3000']
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  admin:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/frontend.Dockerfile
+      args:
+        APP: admin
+    depends_on:
+      gateway: {condition: service_healthy}
+    ports: ['127.0.0.1:3001:3000']
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    profiles: [monitoring]
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ['127.0.0.1:9090:9090']
+
+volumes:
+  pgdata:
+  rabbitdata:

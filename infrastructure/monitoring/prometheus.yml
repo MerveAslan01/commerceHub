@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: commercehub
+    static_configs:
+      - targets: [gateway:8080, identity:8080, catalog:8080, inventory:8080, orders:8080, payments:8080, notifications:8080]
