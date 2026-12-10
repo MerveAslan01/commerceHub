@@ -67,12 +67,50 @@ func (a API) products(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, list)
 }
+
+const productTTL = 60 * time.Second
+const productCachePrefix = "commercehub:product:"
+
+var canonicalProductID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func (a API) productCacheKey(ctx context.Context, id string) string {
+	id = strings.ToLower(id)
+	if a.Cache == nil || !canonicalProductID.MatchString(id) {
+		return ""
+	}
+	prefix := productCachePrefix + id
+	generation, err := a.Cache.Get(ctx, prefix+":generation").Result()
+	if err == redis.Nil {
+		generation = "0"
+	} else if err != nil {
+		return ""
+	}
+	return prefix + ":data:" + generation
+}
+
 func (a API) product(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	// Resolve the generation before querying PostgreSQL so a concurrent
+	// update cannot make this read populate the new generation with old data.
+	key := a.productCacheKey(ctx, id)
 	var p product
-	err := a.DB.QueryRow(r.Context(), productQuery+` WHERE p.id=$1 AND p.active`, chi.URLParam(r, "id")).Scan(&p.ID, &p.Seller, &p.Category, &p.Name, &p.Description, &p.Image, &p.Active, &p.Variants)
+	if key != "" {
+		if payload, err := a.Cache.Get(ctx, key).Bytes(); err == nil &&
+			json.Unmarshal(payload, &p) == nil && p.Active && p.ID == strings.ToLower(id) {
+			reply(w, 200, p)
+			return
+		}
+	}
+	err := a.DB.QueryRow(ctx, productQuery+` WHERE p.id=$1 AND p.active`, id).Scan(&p.ID, &p.Seller, &p.Category, &p.Name, &p.Description, &p.Image, &p.Active, &p.Variants)
 	if err != nil {
 		failure(w, r, err)
 		return
+	}
+	if key != "" {
+		if payload, err := json.Marshal(p); err == nil {
+			_ = a.Cache.Set(ctx, key, payload, productTTL).Err()
+		}
 	}
 	reply(w, 200, p)
 }
@@ -172,6 +210,7 @@ func (a API) saveProduct(w http.ResponseWriter, r *http.Request) {
 		seen[v.SKU] = true
 	}
 	p.ID = chi.URLParam(r, "id")
+	var updatedID string
 	user := actor(r)
 	ctx := r.Context()
 	err := transaction(ctx, a.DB, func(tx pgx.Tx) error {
@@ -182,7 +221,7 @@ func (a API) saveProduct(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			if err := tx.QueryRow(ctx, `UPDATE catalog.products SET category=$2,name=$3,description=$4,image=$5,active=$6
-     WHERE id=$1 AND ($7 OR seller_id=$8) RETURNING seller_id`, p.ID, p.Category, p.Name, p.Description, p.Image, p.Active, user.Role == "ADMIN", user.ID).Scan(&p.Seller); err != nil {
+     WHERE id=$1 AND ($7 OR seller_id=$8) RETURNING seller_id,id`, p.ID, p.Category, p.Name, p.Description, p.Image, p.Active, user.Role == "ADMIN", user.ID).Scan(&p.Seller, &updatedID); err != nil {
 				return err
 			}
 		}
@@ -205,6 +244,11 @@ func (a API) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		failure(w, r, err)
 		return
+	}
+	if a.Cache != nil && updatedID != "" {
+		cacheCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = a.Cache.Incr(cacheCtx, productCachePrefix+updatedID+":generation").Err()
 	}
 	reply(w, 200, p)
 }

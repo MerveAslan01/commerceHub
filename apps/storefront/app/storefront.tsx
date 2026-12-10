@@ -5,7 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {ShoppingBag,Search,UserRound,Package} from 'lucide-react';
+import {ShoppingBag,Search,UserRound,Package,Heart} from 'lucide-react';
 import {api,Loading,Notice,price,type Account,type Category,type Order,type Product} from '../../../packages/ui/client';
 import {AuthForm} from '../../../packages/ui/auth';
 import {useCart} from './cart';
@@ -15,6 +15,51 @@ const categoryArt:Record<string,string>={electronics:'/electronics.png',fashion:
 function Art({category,image,tall=false}:{category:string;image?:string;tall?:boolean}){
   const src=image||categoryArt[category];
   return <div className={tall?'art tall':'art'}>{src?<Image src={src} alt="" fill sizes={tall?'(max-width: 700px) 100vw, 50vw':'(max-width: 700px) 50vw, 25vw'}/>:<Package aria-hidden/>}</div>;
+}
+function ProductCard({product}:{product:Product}){
+  return <Link className="product-card" href={'/products/'+product.id}><Art category={product.category} image={product.image}/><span className="muted">{product.category}</span><h2>{product.name}</h2><p>{price(product.variants[0]?.price??0)}</p></Link>;
+}
+function FavoriteButton({id}:{id:string}){
+  const client=useQueryClient();
+  const account=useQuery({queryKey:['account'],queryFn:()=>api<Account>('/auth/me')});
+  const customer=account.data?.role==='CUSTOMER'?account.data.id:undefined;
+  const key=['favorites',customer,'product',id];
+  const path='/favorites/'+id;
+  const status=useQuery({queryKey:key,queryFn:()=>api<{saved:boolean}>(path),enabled:!!customer});
+  const change=useMutation({
+    mutationFn:(saved:boolean)=>api<void>(path,{method:saved?'DELETE':'PUT'}),
+    onSuccess:(_,saved)=>{
+      client.setQueryData(key,{saved:!saved});
+      void client.invalidateQueries({queryKey:['favorites',customer,'list']});
+    },
+  });
+  if(account.isLoading)return null;
+  if(!account.data)return <p><Link href="/login?next=favorites">Sign in to save favorites</Link></p>;
+  if(!customer)return null;
+  const saved=status.data?.saved??false;
+  return <div><button type="button" className="button secondary" aria-pressed={saved} disabled={!status.data||change.isPending} onClick={()=>change.mutate(saved)}>{saved?'Remove from favorites':'Save to favorites'}</button><Notice error={status.error??change.error}/></div>;
+}
+function Favorites(){
+  const [page,setPage]=useState(0);
+  const limit=12;
+  const account=useQuery({queryKey:['account'],queryFn:()=>api<Account>('/auth/me')});
+  const customer=account.data?.role==='CUSTOMER'?account.data.id:undefined;
+  const result=useQuery({
+    queryKey:['favorites',customer,'list',page],
+    queryFn:()=>api<Product[]>(`/favorites?limit=${limit}&offset=${page*limit}`),
+    enabled:!!customer,
+  });
+  return <section className="section"><h1>Favorites</h1>
+    {account.isLoading?<Loading/>:!customer?<p><Link href="/login?next=favorites">Sign in with a customer account</Link> to see your favorites.</p>:<>
+      <Notice error={result.error}/>
+      {result.isLoading?<Loading/>:result.data?.length?<div className="grid">{result.data.map(product=><ProductCard key={product.id} product={product}/>)}</div>:!result.isError&&<p>No saved products on this page. <Link href="/products">Browse products</Link></p>}
+      {(page>0||(result.data?.length??0)>=limit)&&<div className="filters">
+        <button className="button secondary" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button>
+        <span>Page {page+1}</span>
+        <button className="button secondary" disabled={(result.data?.length??0)<limit} onClick={()=>setPage(page+1)}>Next</button>
+      </div>}
+    </>}
+  </section>;
 }
 function Catalog({filters,home=false}:{filters:Filters;home?:boolean}){
   const [page,setPage]=useState(0);
@@ -26,7 +71,7 @@ function Catalog({filters,home=false}:{filters:Filters;home?:boolean}){
     <div className="section-title"><h1>{home?'Selected essentials':filters.q?`Results for “${filters.q}”`:'Shop the collection'}</h1>{home&&<Link href="/products">View collection</Link>}</div>
     {!home&&<form action="/products" className="filters"><input name="q" defaultValue={filters.q} aria-label="Search products" placeholder="Search products"/><select name="category" aria-label="Category" defaultValue={filters.category??''}><option value="">All categories</option>{categories.data?.map(c=><option key={c.slug} value={c.slug}>{c.name}</option>)}</select><select name="sort" aria-label="Sort" defaultValue={filters.sort??''}><option value="">Newest</option><option value="name">Name</option><option value="price">Price</option></select><button className="button">Apply</button></form>}
     <Notice error={result.error}/>
-    {result.isLoading?<Loading/>:result.data?.length?<div className="grid">{result.data.map(product=><Link key={product.id} className="product-card" href={'/products/'+product.id}><Art category={product.category} image={product.image}/><span className="muted">{product.category}</span><h2>{product.name}</h2><p>{price(product.variants[0]?.price??0)}</p></Link>)}</div>:!result.isError&&<p>No products found.</p>}
+    {result.isLoading?<Loading/>:result.data?.length?<div className="grid">{result.data.map(product=><ProductCard key={product.id} product={product}/>)}</div>:!result.isError&&<p>No products found.</p>}
     {!home&&(page>0 || (result.data?.length??0)>=limit)&&<div className="filters"><button className="button secondary" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page+1}</span><button className="button secondary" disabled={(result.data?.length??0)<limit} onClick={()=>setPage(page+1)}>Next</button></div>}
   </section>;
 }
@@ -38,7 +83,7 @@ function Detail({id}:{id:string}){
   const p=result.data;
   const variant=p?.variants.find(v=>v.sku===sku)??p?.variants[0];
   if(!p)return <section className="section">{result.isLoading?<Loading/>:<Notice error={result.error}/>}</section>;
-  return <section className="section detail"><Art category={p.category} image={p.image} tall/><div><p className="muted">{p.category}</p><h1>{p.name}</h1><p>{p.description}</p>{variant&&<><strong>{price(variant.price)}</strong><label className="variant">Variant<select value={variant.sku} onChange={e=>{setSku(e.target.value);setAdded(false)}}>{p.variants.map(v=><option key={v.sku} value={v.sku}>{v.label}</option>)}</select></label><button className="button" onClick={()=>{add({...variant,quantity:1,name:p.name});setAdded(true)}}>Add to bag</button>{added&&<p role="status">Added to your bag. <Link href="/cart">View bag</Link></p>}</>}</div></section>;
+  return <section className="section detail"><Art category={p.category} image={p.image} tall/><div><p className="muted">{p.category}</p><h1>{p.name}</h1><p>{p.description}</p><FavoriteButton id={p.id}/>{variant&&<><strong>{price(variant.price)}</strong><label className="variant">Variant<select value={variant.sku} onChange={e=>{setSku(e.target.value);setAdded(false)}}>{p.variants.map(v=><option key={v.sku} value={v.sku}>{v.label}</option>)}</select></label><button className="button" onClick={()=>{add({...variant,quantity:1,name:p.name});setAdded(true)}}>Add to bag</button>{added&&<p role="status">Added to your bag. <Link href="/cart">View bag</Link></p>}</>}</div></section>;
 }
 function Collections(){
   const result=useQuery({queryKey:['categories'],queryFn:()=>api<Category[]>('/categories')});
@@ -84,12 +129,13 @@ export default function Storefront({section,id,filters}:{section:string;id?:stri
     case 'home':body=<><section className="hero"><div className="hero-copy"><p className="eyebrow">THE EVERYDAY COLLECTION</p><h1>Everyday<br/>objects.<br/><em>Better chosen.</em></h1><p>Explore thoughtful pieces for the spaces you live in and the days you spend on the move.</p><Link href="/products" className="button">Shop the collection</Link></div><Art category="home" tall/></section><Catalog filters={{}} home/></>;break;
     case 'products':body=id?<Detail key={id} id={id}/>:<Catalog key={JSON.stringify(filters)} filters={filters}/>;break;
     case 'categories':body=<Collections/>;break;
+    case 'favorites':body=<Favorites/>;break;
     case 'cart':body=<Cart/>;break;
     case 'checkout':body=<Cart checkout/>;break;
     case 'confirmation':case 'orders':body=<Orders id={id} confirmation={section==='confirmation'}/>;break;
     case 'account':body=<AccountPage/>;break;
-    case 'register':case 'login':body=<section className="section narrow"><h1>{section==='register'?'Create account':'Sign in'}</h1><AuthForm register={section==='register'} destination={filters.next==='checkout'?'/checkout':'/account'}/><Link href={section==='register'?'/login':'/register'}>{section==='register'?'Already registered? Sign in':'New here? Create an account'}</Link></section>;break;
+    case 'register':case 'login':body=<section className="section narrow"><h1>{section==='register'?'Create account':'Sign in'}</h1><AuthForm register={section==='register'} destination={filters.next==='checkout'?'/checkout':filters.next==='favorites'?'/favorites':'/account'}/><Link href={section==='register'?'/login':'/register'}>{section==='register'?'Already registered? Sign in':'New here? Create an account'}</Link></section>;break;
     default:body=<section className="section"><h1>Page unavailable</h1><Link href="/">Return to storefront</Link></section>;
   }
-  return <><header><div className="navigation"><Link className="wordmark" href="/">CommerceHub<span>.</span></Link><nav aria-label="Shop"><Link href="/products">Shop</Link><Link href="/categories">Collections</Link></nav><div className="tools"><Link href="/products" aria-label="Search"><Search size={20}/></Link><Link href="/account" aria-label="Account"><UserRound size={20}/></Link><Link href="/cart" aria-label={`Shopping bag, ${count} items`}><ShoppingBag size={20}/><span>{count}</span></Link></div></div></header><main>{body}</main><footer><Link className="wordmark" href="/">CommerceHub<span>.</span></Link><nav><Link href="/products">Shop</Link><Link href="/orders">Orders</Link><Link href="/account">Account</Link></nav></footer></>;
+  return <><header><div className="navigation"><Link className="wordmark" href="/">CommerceHub<span>.</span></Link><nav aria-label="Shop"><Link href="/products">Shop</Link><Link href="/categories">Collections</Link></nav><div className="tools"><Link href="/products" aria-label="Search"><Search size={20}/></Link><Link href="/favorites" aria-label="Favorites"><Heart size={20}/></Link><Link href="/account" aria-label="Account"><UserRound size={20}/></Link><Link href="/cart" aria-label={`Shopping bag, ${count} items`}><ShoppingBag size={20}/><span>{count}</span></Link></div></div></header><main>{body}</main><footer><Link className="wordmark" href="/">CommerceHub<span>.</span></Link><nav><Link href="/products">Shop</Link><Link href="/orders">Orders</Link><Link href="/account">Account</Link></nav></footer></>;
 }

@@ -107,6 +107,10 @@ func (a API) Router() http.Handler {
 	case "catalog":
 		r.Get("/api/v1/products", a.products)
 		r.Get("/api/v1/products/{id}", a.product)
+		r.Get("/api/v1/favorites", a.require(a.favorites, "CUSTOMER"))
+		r.Get("/api/v1/favorites/{id}", a.require(a.favoriteStatus, "CUSTOMER"))
+		r.Put("/api/v1/favorites/{id}", a.require(a.saveFavorite, "CUSTOMER"))
+		r.Delete("/api/v1/favorites/{id}", a.require(a.removeFavorite, "CUSTOMER"))
 		r.Get("/api/v1/categories", a.categories)
 		r.Put("/api/v1/categories/{slug}", a.require(a.category, "ADMIN"))
 		r.Get("/api/v1/manage/products", a.require(a.products, "SELLER", "ADMIN"))

@@ -26,7 +26,7 @@ make seed
 | Seller | seller@commercehub.test |
 | Administrator | admin@commercehub.test |
 
-All three accounts use `DEMO_PASSWORD` from the generated local `.env`. Run `sed -n 's/^DEMO_PASSWORD=//p' .env` locally to read it. The storefront supports registration, browsing and filtering, a persistent cart, checkout, order history, cancellation, and account settings. Operations provides scoped products and inventory, order details, fulfillment, and recent-order analytics. Administrators can also access customer records, payment history, and category management.
+All three accounts use `DEMO_PASSWORD` from the generated local `.env`. Run `sed -n 's/^DEMO_PASSWORD=//p' .env` locally to read it. The storefront supports registration, browsing and filtering, a persistent cart, customer favorites, checkout, order history, cancellation, and account settings. Operations provides scoped products and inventory, order details, fulfillment, and recent-order analytics. Administrators can also access customer records, payment history, and category management.
 
 Use the simulated payment selector at checkout to approve, decline, or time out. The confirmation page follows the asynchronous order state. A decline or timeout returns held stock. Cancelling a confirmed order triggers stock return and a simulated refund.
 
@@ -104,7 +104,7 @@ make e2e
 - Cancellation is allowed after confirmation and before fulfillment. A seller may complete an order only when all lines belong to that seller. Per-seller fulfillment of mixed orders is a future extension.
 - Notifications are persisted locally. An email adapter, reconciliation runner, DLQ replay tooling, and outbox retention jobs are future work.
 - The storefront uses representative generated category photography for seed products. Shipping, tax, addresses, and card capture are outside this local simulator.
-- Catalog search uses bounded pagination and PostgreSQL substring matching. Redis serves authentication rate limits and caches public categories. Product caching, richer relevance, and cursor pagination are future work.
+- Catalog search uses bounded pagination and PostgreSQL substring matching. Redis serves authentication rate limits and caches public categories and product details. Product cache entries expire after 60 seconds and successful updates invalidate the previous generation. Richer search relevance and cursor pagination are future work.
 - Analytics show at most 100 recent visible orders. The deployment is single-node and intended for local use. Distributed tracing, alerting, HA, and disaster recovery remain extensions.
 
 ## Release checklist

@@ -170,7 +170,7 @@ func gateway() (http.Handler, error) {
 			return
 		}
 		part := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")[0]
-		domain := map[string]string{"auth": "identity", "products": "catalog", "categories": "catalog", "manage": "catalog", "inventory": "inventory", "orders": "orders", "payments": "payments"}[part]
+		domain := map[string]string{"auth": "identity", "products": "catalog", "categories": "catalog", "favorites": "catalog", "manage": "catalog", "inventory": "inventory", "orders": "orders", "payments": "payments"}[part]
 		proxy := proxies[domain]
 		if proxy == nil {
 			http.NotFound(w, r)

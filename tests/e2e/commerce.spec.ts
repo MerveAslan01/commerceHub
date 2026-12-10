@@ -129,3 +129,36 @@ test('category writes invalidate cached catalog responses',async({request})=>{
  expect(update.status()).toBe(204);
  expect(await (await request.get(path)).json()).toContainEqual(category);
 });
+
+test('customer favorites persist, stay private, and can be removed', async ({page, browser, baseURL})=>{
+ const products = await page.request.get('/api/v1/products?limit=1');
+ const [product] = await products.json() as {id:string;name:string}[];
+ const path = '/api/v1/favorites/'+product.id;
+ expect((await page.request.put(path,{headers})).status()).toBe(401);
+
+ await register(page);
+ await page.goto('/products/'+product.id);
+ await page.getByRole('button',{name:'Save to favorites'}).click();
+ await expect(page.getByRole('button',{name:'Remove from favorites'})).toHaveAttribute('aria-pressed','true');
+ expect((await page.request.put(path,{headers})).status()).toBe(204);
+
+ const other = await browser.newContext({baseURL});
+ try {
+  const otherPage = await other.newPage();
+  await register(otherPage);
+  expect(await (await otherPage.request.get(path)).json()).toEqual({saved:false});
+  expect((await otherPage.request.delete(path,{headers})).status()).toBe(204);
+ } finally {
+  await other.close();
+ }
+
+ await page.getByRole('link',{name:'Favorites',exact:true}).click();
+ const saved = page.getByRole('link',{name:new RegExp(product.name.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&'))});
+ await expect(saved).toHaveCount(1);
+ await page.reload();
+ await saved.click();
+ await page.getByRole('button',{name:'Remove from favorites'}).click();
+ await expect(page.getByRole('button',{name:'Save to favorites'})).toBeEnabled();
+ await page.getByRole('link',{name:'Favorites',exact:true}).click();
+ await expect(page.getByText('No saved products on this page.')).toBeVisible();
+});
